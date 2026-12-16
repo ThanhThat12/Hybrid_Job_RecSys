@@ -60,6 +60,16 @@ def build_recall_index(jobs: pd.DataFrame):
     return vec, tfidf_mat, precomputed_embs
 
 
+@st.cache_resource(show_spinner="Đang nạp mô hình Transformer tiếng Việt...")
+def load_vn_encoder():
+    try:
+        from sentence_transformers import SentenceTransformer
+        return SentenceTransformer("bkai-foundation-models/vietnamese-bi-encoder")
+    except Exception as exc:
+        print(f"Không thể nạp mô hình Transformer tiếng Việt: {exc}")
+        return None
+
+
 def compute_skill_overlap(user_skills: set[str], job_skills: list[str] | np.ndarray) -> tuple[float, list[str], list[str]]:
     j_set = {str(s).strip().lower() for s in (job_skills if job_skills is not None else []) if str(s).strip()}
     if not user_skills or not j_set:
@@ -103,6 +113,8 @@ def run_cascade_pipeline(
     jobs: pd.DataFrame,
     tfidf_vec: TfidfVectorizer,
     tfidf_mat,
+    precomputed_embs,
+    vn_encoder,
     user_query_text: str,
     user_skills: set[str],
     u_loc: str,
@@ -120,6 +132,13 @@ def run_cascade_pipeline(
     # === TẦNG 1: RECALL (Multi-Channel + Cold-Start Switching) ===
     q_vec = tfidf_vec.transform([user_query_text])
     sim_content = cosine_similarity(q_vec, tfidf_mat).flatten()
+    if precomputed_embs is not None and vn_encoder is not None:
+        query_emb = vn_encoder.encode(
+            [user_query_text],
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        sim_content = cosine_similarity(query_emb, precomputed_embs).flatten()
 
     is_warm = len(applied_job_indices) > 0
     if is_warm:
@@ -231,6 +250,7 @@ def main():
         return
 
     tfidf_vec, tfidf_mat, precomputed_embs = build_recall_index(jobs)
+    vn_encoder = load_vn_encoder() if precomputed_embs is not None else None
 
     if "applied_indices" not in st.session_state:
         st.session_state["applied_indices"] = []
@@ -310,6 +330,8 @@ def main():
             jobs=jobs,
             tfidf_vec=tfidf_vec,
             tfidf_mat=tfidf_mat,
+            precomputed_embs=precomputed_embs,
+            vn_encoder=vn_encoder,
             user_query_text=query_text,
             user_skills=u_skills,
             u_loc=u_loc,
